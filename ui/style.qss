@@ -1,0 +1,30 @@
+QWidget#root, QWidget#page { background: #111722; }
+QLabel { color: #ecf3fb; background: transparent; }
+QFrame#navigation { background: #0b111a; border-bottom: 1px solid #253247; }
+QLabel#brand { font-size: 15px; font-weight: 600; color: #57dfcc; }
+QLabel#title { font-size: 20px; font-weight: 600; }
+QLabel#section { font-size: 13px; font-weight: 600; color: #57dfcc; }
+QLabel#field, QLabel#hint { color: #a9bace; font-size: 12px; }
+QLabel#formula { color: #ffc27a; font-family: Consolas; }
+QLabel#result { font-size: 14px; font-weight: 600; }
+QLabel#readout { font-family: Consolas; }
+QLabel#operand { font-weight: 700; color: #a7b8ff; }
+QFrame#model, QFrame#card { background: #172131; border: 1px solid #253247; border-radius: 10px; }
+QFrame#divider { background: #253247; border: none; }
+QPushButton { background: #223046; color: #ecf3fb; border: 1px solid #33445f;
+              border-radius: 6px; padding: 6px 14px; }
+QPushButton:hover { background: #2b3c57; }
+QPushButton:disabled { color: #6b7a8f; background: #1a2333; }
+QPushButton#primary { background: #287d75; border-color: #32a093; }
+QPushButton#primary:hover { background: #31948a; }
+QPushButton#nav { background: transparent; border: none; padding: 6px 12px; color: #a9bace; }
+QPushButton#nav:checked { color: #ffffff; background: #1d2a3d; border-bottom: 2px solid #57dfcc; }
+QDoubleSpinBox, QSpinBox, QComboBox { background: #0e1520; color: #ecf3fb; border: 1px solid #33445f;
+                                      border-radius: 5px; padding: 4px 6px; }
+QDoubleSpinBox:disabled, QSpinBox:disabled, QComboBox:disabled { color: #6b7a8f; }
+QTableWidget { background: #0e1520; alternate-background-color: #131c2a; gridline-color: #253247;
+               color: #ecf3fb; border: none; }
+QHeaderView::section { background: #1d2a3d; color: #a9bace; border: none; padding: 5px; }
+QPlainTextEdit { background: #0e1520; color: #ecf3fb; border: 1px solid #253247; border-radius: 6px; }
+QScrollArea { background: transparent; border: none; }
+QSplitter::handle { background: #111722; width: 8px; }

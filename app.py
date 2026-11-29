@@ -1,11 +1,11 @@
-"""Запуск приложения, навигация, журнал и справка."""
+"""Запуск приложения, боковая навигация, журнал и справка."""
 
 from datetime import datetime
 from pathlib import Path
 import sys
 
 from PyQt6.QtCore import QSignalBlocker, Qt
-from PyQt6.QtGui import QColor, QFont, QPalette
+from PyQt6.QtGui import QColor, QFont, QKeySequence, QPalette, QShortcut
 from PyQt6.QtWidgets import (
     QApplication, QButtonGroup, QFileDialog, QFrame, QHBoxLayout, QMainWindow,
     QMessageBox, QPlainTextEdit, QSlider, QStackedWidget, QVBoxLayout, QWidget,
@@ -20,14 +20,22 @@ from ui.widgets import button, card, field_layout, float_box, label, make_scroll
 
 ROOT = Path(__file__).resolve().parent
 
+# Значок, подпись в меню и заголовок страницы.
+PAGES = (
+    ('±', 'Интервалы', 'Интервалы и операции'),
+    ('◉', 'Кластеризация', 'Кластеризация'),
+    ('≡', 'Журнал', 'Журнал'),
+    ('ƒ', 'О модели', 'Математическая модель'),
+)
+
 
 class FuzzyWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle('Нечёткие величины: z-распределение Фишера')
-        self.setMinimumSize(900, 620)
+        self.setWindowTitle('Fisher z — нечёткие величины')
+        self.setMinimumSize(960, 640)
         area = self.screen().availableGeometry()
-        self.resize(min(1360, area.width() - 32), min(820, area.height() - 48))
+        self.resize(min(1400, area.width() - 32), min(840, area.height() - 48))
         log_root = Path(sys.executable).resolve().parent if getattr(sys, 'frozen', False) else ROOT
         self.journal = Journal(log_root)
         self._build_ui()
@@ -39,77 +47,27 @@ class FuzzyWindow(QMainWindow):
         self.log_view.appendPlainText(f'[{datetime.now():%H:%M:%S}] {message}')
         self.status_text.setText(message)
 
-    def _dof_box(self, value: float, tooltip: str):
-        box = float_box(value, 0.1, 500, decimals=2)
-        box.setFixedWidth(96)
-        box.setSingleStep(1)
-        box.setKeyboardTracking(False)
-        box.setToolTip(tooltip)
-        return box
-
+    # ------------------------------------------------------------------ каркас
     def _build_ui(self):
         root = QWidget()
         root.setObjectName('root')
         self.setCentralWidget(root)
-        shell = vertical(0, (0, 0, 0, 0))
-        root.setLayout(shell)
-
-        navigation = QFrame()
-        navigation.setObjectName('navigation')
-        nav_layout = QHBoxLayout(navigation)
-        nav_layout.setContentsMargins(22, 9, 22, 9)
-        nav_layout.setSpacing(5)
-        nav_layout.addWidget(label('Нечёткие величины', 'brand'))
-        nav_layout.addSpacing(23)
-        self.nav_group = QButtonGroup(self)
-        self.nav_group.setExclusive(True)
-        self.nav_buttons = []
-        for idx, title in enumerate(('Интервалы', 'Кластеризация', 'Журнал', 'О модели')):
-            nav = button(title)
-            nav.setObjectName('nav')
-            nav.setCheckable(True)
-            nav.clicked.connect(lambda _checked=False, i=idx: self.open_page(i))
-            self.nav_group.addButton(nav, idx)
-            self.nav_buttons.append(nav)
-            nav_layout.addWidget(nav)
-        nav_layout.addStretch()
-        shell.addWidget(navigation)
+        shell = QHBoxLayout(root)
+        shell.setContentsMargins(0, 0, 0, 0)
+        shell.setSpacing(0)
+        shell.addWidget(self._build_sidebar())
 
         content = QWidget()
         content.setObjectName('page')
-        outer = vertical(12, (22, 14, 22, 10))
+        outer = vertical(14, (26, 20, 26, 16))
         content.setLayout(outer)
+        header = QHBoxLayout()
         self.page_title = label('', 'title')
-        outer.addWidget(self.page_title)
-        self.model = QFrame()
-        self.model.setObjectName('model')
-        controls = QHBoxLayout(self.model)
-        controls.setContentsMargins(14, 9, 14, 9)
-        controls.setSpacing(16)
-
-        self.d1_box = self._dof_box(D1, 'Степени свободы числителя исходного F-распределения')
-        controls.addLayout(field_layout('Степени свободы d₁', self.d1_box))
-        self.d2_box = self._dof_box(D2, 'Степени свободы знаменателя исходного F-распределения')
-        controls.addLayout(field_layout('Степени свободы d₂', self.d2_box))
-
-        self.alpha_input = float_box(ALPHA, 0, 1, decimals=4)
-        self.alpha_input.setFixedWidth(94)
-        self.alpha_input.setSingleStep(.01)
-        self.alpha_input.setKeyboardTracking(False)
-        controls.addLayout(field_layout('Порог отбора α', self.alpha_input))
-        self.alpha_slider = QSlider(Qt.Orientation.Horizontal)
-        self.alpha_slider.setAccessibleName('Порог отбора α')
-        self.alpha_slider.setFixedHeight(33)
-        self.alpha_slider.setToolTip('Сравнивается с принадлежностью центра интервала')
-        self.alpha_slider.setRange(0, 10000)
-        self.alpha_slider.setValue(round(ALPHA * 10000))
-        self.alpha_slider.setSingleStep(100)
-        self.alpha_slider.setPageStep(1000)
-        self.alpha_slider.setTracking(False)
-        controls.addWidget(self.alpha_slider, 1, Qt.AlignmentFlag.AlignBottom)
-        controls.addWidget(label('μ(z) = f(z) / f(0),   z = ½·ln F', 'formula'),
-                           alignment=Qt.AlignmentFlag.AlignVCenter)
-        outer.addWidget(self.model)
+        header.addWidget(self.page_title)
+        header.addStretch(1)
+        header.addWidget(label('Ctrl+1…4 — переход между разделами', 'hint'))
+        outer.addLayout(header)
+        outer.addWidget(self._build_model_panel())
 
         self.pages = QStackedWidget()
         self.values_page = ValuesPage(self._write_log)
@@ -127,13 +85,82 @@ class FuzzyWindow(QMainWindow):
         self.pages.addWidget(self._build_journal_page())
         self.pages.addWidget(self._build_info_page())
         outer.addWidget(self.pages, 1)
-        bottom = QHBoxLayout()
-        self.status_text = label('Готово к работе.', 'hint', True)
-        bottom.addWidget(self.status_text, 1)
-        outer.addLayout(bottom)
         shell.addWidget(content, 1)
         self.open_page(0)
 
+    def _build_sidebar(self):
+        sidebar = QFrame()
+        sidebar.setObjectName('sidebar')
+        sidebar.setFixedWidth(228)
+        layout = vertical(4, (18, 24, 18, 18))
+        sidebar.setLayout(layout)
+        layout.addWidget(label('Fisher z', 'brand'))
+        layout.addWidget(label('нечёткие величины\nи кластерный анализ', 'subtitle'))
+        layout.addSpacing(26)
+        self.nav_group = QButtonGroup(self)
+        self.nav_group.setExclusive(True)
+        self.nav_buttons = []
+        for idx, (icon, title, _) in enumerate(PAGES):
+            nav = button(f'{icon}    {title}')
+            nav.setObjectName('nav')
+            nav.setCheckable(True)
+            nav.setToolTip(f'Ctrl+{idx + 1}')
+            nav.clicked.connect(lambda _checked=False, i=idx: self.open_page(i))
+            self.nav_group.addButton(nav, idx)
+            self.nav_buttons.append(nav)
+            layout.addWidget(nav)
+            shortcut = QShortcut(QKeySequence(f'Ctrl+{idx + 1}'), self)
+            shortcut.activated.connect(lambda i=idx: self.open_page(i))
+        layout.addStretch(1)
+        layout.addWidget(label('μ(z) = f(z) / f(0)\nz = ½·ln F,  F ~ F(d₁, d₂)', 'sideFormula'))
+        divider = QFrame()
+        divider.setObjectName('sideDivider')
+        divider.setFixedHeight(1)
+        layout.addWidget(divider)
+        layout.addSpacing(6)
+        self.status_text = label('Готово к работе.', 'status', True)
+        self.status_text.setMinimumHeight(48)
+        self.status_text.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        layout.addWidget(self.status_text)
+        return sidebar
+
+    def _dof_box(self, value: float, tooltip: str):
+        box = float_box(value, 0.1, 500, decimals=2)
+        box.setFixedWidth(100)
+        box.setSingleStep(1)
+        box.setKeyboardTracking(False)
+        box.setToolTip(tooltip)
+        return box
+
+    def _build_model_panel(self):
+        self.model = QFrame()
+        self.model.setObjectName('model')
+        controls = QHBoxLayout(self.model)
+        controls.setContentsMargins(18, 12, 18, 12)
+        controls.setSpacing(18)
+        controls.addWidget(label('Параметры\nмодели', 'panelTag'), alignment=Qt.AlignmentFlag.AlignVCenter)
+        self.d1_box = self._dof_box(D1, 'Степени свободы числителя исходного F-распределения')
+        controls.addLayout(field_layout('d₁ · числитель', self.d1_box))
+        self.d2_box = self._dof_box(D2, 'Степени свободы знаменателя исходного F-распределения')
+        controls.addLayout(field_layout('d₂ · знаменатель', self.d2_box))
+        self.alpha_input = float_box(ALPHA, 0, 1, decimals=4)
+        self.alpha_input.setFixedWidth(100)
+        self.alpha_input.setSingleStep(.01)
+        self.alpha_input.setKeyboardTracking(False)
+        controls.addLayout(field_layout('Порог отбора α', self.alpha_input))
+        self.alpha_slider = QSlider(Qt.Orientation.Horizontal)
+        self.alpha_slider.setAccessibleName('Порог отбора α')
+        self.alpha_slider.setFixedHeight(30)
+        self.alpha_slider.setToolTip('Сравнивается с принадлежностью центра интервала')
+        self.alpha_slider.setRange(0, 10000)
+        self.alpha_slider.setValue(round(ALPHA * 10000))
+        self.alpha_slider.setSingleStep(100)
+        self.alpha_slider.setPageStep(1000)
+        self.alpha_slider.setTracking(False)
+        controls.addWidget(self.alpha_slider, 1, Qt.AlignmentFlag.AlignBottom)
+        return self.model
+
+    # ---------------------------------------------------------------- логика
     def _set_filter(self):
         alpha = self.alpha_slider.value() / 10000
         d1, d2 = self.d1_box.value(), self.d2_box.value()
@@ -143,18 +170,18 @@ class FuzzyWindow(QMainWindow):
         self.clusters_page.set_filter(alpha, d1, d2)
 
     def open_page(self, index: int):
-        titles = ('Интервалы и операции', 'Кластеризация', 'Журнал', 'Математическая модель')
         self.pages.setCurrentIndex(index)
         self.nav_buttons[index].setChecked(True)
-        self.page_title.setText(titles[index])
+        self.page_title.setText(PAGES[index][2])
         self.model.setVisible(index in (0, 1))
 
+    # -------------------------------------------------------------- страницы
     def _build_journal_page(self):
         page = QWidget()
         page.setObjectName('page')
         outer = vertical(14, (0, 0, 0, 0))
         page.setLayout(outer)
-        surface = card(vertical(14))
+        surface = card(vertical(14, (20, 18, 20, 18)))
         top = QHBoxLayout()
         top.addWidget(label('История действий и ошибок', 'section'))
         top.addStretch(1)
@@ -196,7 +223,7 @@ class FuzzyWindow(QMainWindow):
         page.setObjectName('page')
         content = QWidget()
         content.setObjectName('page')
-        body = vertical(14)
+        body = vertical(12, (0, 0, 8, 0))
         content.setLayout(body)
         sections = [
             ('z-распределение Фишера',
@@ -218,16 +245,17 @@ class FuzzyWindow(QMainWindow):
              'Для раздельных интервалов определяется, какой из них расположен левее.'),
             ('Кластерный анализ',
              'k-medoids группирует все интервалы и отдельно повторяет расчёт для тех, которые прошли фильтр. '
-             'Медоидом становится элемент с минимальной суммой расстояний до остальных в группе.'),
+             'Медоидом становится элемент с минимальной суммой расстояний до остальных в группе. '
+             'На графиках медоиды отмечены звёздочками.'),
             ('Структура и использование',
              'fuzzy_numbers.py — независимая библиотека математических операций; '
              'clustering.py — библиотека генерации и кластеризации; app.py и ui/ — интерфейс PyQt6. '
              'Журнал автоматически создаётся в logs/app.log, результаты можно выгрузить в CSV. '
              'Подробности, ограничения и инструкция запуска — в README.md.'),
         ]
-        for heading, desc in sections:
-            panel = card(vertical(10))
-            panel.layout().addWidget(label(heading, 'section'))
+        for number, (heading, desc) in enumerate(sections, 1):
+            panel = card(vertical(8, (20, 16, 20, 16)))
+            panel.layout().addWidget(label(f'{number:02d}   {heading}', 'section'))
             panel.layout().addWidget(label(desc, None, True))
             body.addWidget(panel)
         body.addStretch(1)
@@ -254,10 +282,12 @@ def main():
     app.setFont(QFont('Segoe UI', 10))
     palette = app.palette()
     for role, color in (
-        (QPalette.ColorRole.Window, '#111722'), (QPalette.ColorRole.Base, '#0e1520'),
-        (QPalette.ColorRole.Button, '#223046'), (QPalette.ColorRole.Text, '#ecf3fb'),
-        (QPalette.ColorRole.WindowText, '#ecf3fb'), (QPalette.ColorRole.ButtonText, '#ecf3fb'),
-        (QPalette.ColorRole.Highlight, '#287d75'), (QPalette.ColorRole.HighlightedText, '#ffffff'),
+        (QPalette.ColorRole.Window, '#f5f3ee'), (QPalette.ColorRole.Base, '#ffffff'),
+        (QPalette.ColorRole.AlternateBase, '#faf8f4'), (QPalette.ColorRole.Button, '#ffffff'),
+        (QPalette.ColorRole.Text, '#1f2433'), (QPalette.ColorRole.WindowText, '#1f2433'),
+        (QPalette.ColorRole.ButtonText, '#1e2a4a'), (QPalette.ColorRole.Highlight, '#3d5a98'),
+        (QPalette.ColorRole.HighlightedText, '#ffffff'), (QPalette.ColorRole.ToolTipBase, '#1e2a4a'),
+        (QPalette.ColorRole.ToolTipText, '#ffffff'),
     ):
         palette.setColor(role, QColor(color))
     app.setPalette(palette)

@@ -1,4 +1,9 @@
-"""Генерация набора и фоновая кластеризация."""
+"""Генерация набора и фоновая кластеризация.
+
+Правая часть страницы — вертикальный разделитель: сверху графики, снизу таблица.
+При растягивании окна дополнительная высота уходит таблице интервалов,
+а высоту графиков можно поменять, перетащив границу между ними.
+"""
 
 from collections.abc import Callable
 
@@ -14,6 +19,12 @@ from clustering import METRICS, alpha_mask, generate_samples, k_medoids, pairwis
 from fuzzy_numbers import ALPHA, D1, D2, FuzzyNumber, fisher_z_membership
 from .storage import Journal, write_samples_csv
 from .widgets import CLUSTER_COLORS, Chart, button, card, field_layout, int_box, label, make_scroll, vertical
+
+
+CHART_HEIGHT = 330        # начальная высота блока графиков, пикселей
+CHART_MIN_HEIGHT = 220    # меньше графики не сжимаются
+TABLE_MIN_HEIGHT = 150    # таблица всегда показывает хотя бы несколько строк
+ROW_HEIGHT = 26
 
 
 class ClusteringWorker(QObject):
@@ -64,6 +75,15 @@ class ClustersPage(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         split = QSplitter(Qt.Orientation.Horizontal)
         layout.addWidget(split)
+        split.addWidget(self._build_settings_panel())
+        split.addWidget(self._build_results_panel())
+        split.setSizes([288, 960])
+        split.setStretchFactor(0, 0)
+        split.setStretchFactor(1, 1)
+        self._refresh_results()
+
+    # ----------------------------------------------------------- построение
+    def _build_settings_panel(self):
         panel = QWidget()
         panel.setObjectName('page')
         stack = vertical(8, (0, 0, 4, 0))
@@ -106,21 +126,30 @@ class ClustersPage(QWidget):
         stack.addStretch(1)
         scroll = make_scroll(panel)
         scroll.setMinimumWidth(260)
-        split.addWidget(scroll)
+        return scroll
 
-        right = QWidget()
-        right.setObjectName('page')
-        right_layout = vertical(10, (0, 0, 0, 0))
-        right.setLayout(right_layout)
+    def _build_results_panel(self):
+        self.results_split = QSplitter(Qt.Orientation.Vertical)
+        self.results_split.setObjectName('resultsSplit')
+        self.results_split.setChildrenCollapsible(False)
+        self.results_split.setHandleWidth(12)
+
         chart_frame = card(vertical(7, (14, 13, 14, 13)))
         self.cluster_chart = Chart(side_by_side=True)
+        self.cluster_chart.setMinimumHeight(CHART_MIN_HEIGHT - 40)
+        chart_frame.setMinimumHeight(CHART_MIN_HEIGHT)
         chart_frame.layout().addWidget(self.cluster_chart, 1)
         self.cluster_status = label('Сначала сгенерируйте набор.', 'hint', True)
         chart_frame.layout().addWidget(self.cluster_status)
-        right_layout.addWidget(chart_frame, 5)
+        self.results_split.addWidget(chart_frame)
+
         table_frame = card(vertical(8, (14, 12, 14, 12)))
         table_header = QHBoxLayout()
         table_header.addWidget(label('Интервалы', 'section'))
+        self.table_count = label('', 'badge')
+        table_header.addWidget(self.table_count)
+        table_header.addSpacing(10)
+        table_header.addWidget(label('⇕ потяните границу над таблицей, чтобы изменить высоту', 'hint'))
         table_header.addStretch()
         self.export_btn = button('Сохранить CSV')
         self.export_btn.clicked.connect(self.export_csv)
@@ -134,14 +163,19 @@ class ClustersPage(QWidget):
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setDefaultSectionSize(ROW_HEIGHT)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        table_frame.layout().addWidget(self.table)
-        right_layout.addWidget(table_frame, 4)
-        split.addWidget(right)
-        split.setSizes([288, 960])
-        split.setStretchFactor(1, 1)
-        self._refresh_results()
+        self.table.setMinimumHeight(TABLE_MIN_HEIGHT)
+        table_frame.layout().addWidget(self.table, 1)
+        self.results_split.addWidget(table_frame)
 
+        # Графики не растут вместе с окном — вся добавленная высота уходит таблице.
+        self.results_split.setStretchFactor(0, 0)
+        self.results_split.setStretchFactor(1, 1)
+        self.results_split.setSizes([CHART_HEIGHT, 1000])
+        return self.results_split
+
+    # ---------------------------------------------------------------- логика
     def _mask(self):
         return alpha_mask(self.samples, self.d1, self.d2, self.alpha)
 
@@ -236,6 +270,8 @@ class ClustersPage(QWidget):
     def _refresh_table(self, mask):
         membership = fisher_z_membership([number.center for number in self.samples], self.d1, self.d2)
         filtered_labels = self._filtered_labels(mask)
+        self.table_count.setText(f'{len(self.samples)} строк' if self.samples else '')
+        self.table_count.setVisible(bool(self.samples))
         self.table.setUpdatesEnabled(False)
         try:
             self.table.setRowCount(len(self.samples))

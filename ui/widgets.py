@@ -1,4 +1,4 @@
-"""Общие виджеты и графики."""
+"""Общие виджеты и графики (светлая тема)."""
 
 import numpy as np
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
@@ -13,13 +13,16 @@ from PyQt6.QtWidgets import (
 from fuzzy_numbers import FuzzyNumber, fisher_z_membership, fisher_z_std
 
 
-PLOT = '#151d29'
-INK = '#ecf3fb'
-MUTED = '#a9bace'
-TEAL = '#57dfcc'
-PURPLE = '#a7b8ff'
-ORANGE = '#ffc27a'
-CLUSTER_COLORS = (TEAL, PURPLE, ORANGE, '#f4a9db', '#84c7fa', '#c2dc81', '#d3b1fa', '#fba6a0')
+PLOT = '#ffffff'
+INK = '#1e2a4a'
+MUTED = '#6b6f7b'
+GRID = '#eeeae2'
+SPINE = '#c9c2b3'
+CURVE = '#3d5a98'
+ACCENT = '#e4572e'
+SERIES = ('#2a9d8f', '#e9a23b', '#e4572e')          # A, B, C
+CLUSTER_COLORS = ('#3d5a98', '#e4572e', '#2a9d8f', '#e9a23b',
+                  '#8e5ea2', '#5fa8d3', '#c1666b', '#6a994e')
 
 
 def label(text: str, name: str | None = None, wrap: bool = False) -> QLabel:
@@ -62,7 +65,7 @@ def make_scroll(widget: QWidget) -> QScrollArea:
 
 
 def field_layout(caption: str, widget: QWidget, hint: str | None = None) -> QVBoxLayout:
-    box = vertical(5, (0, 0, 0, 0))
+    box = vertical(4, (0, 0, 0, 0))
     caption_label = label(caption, 'field')
     caption_label.setBuddy(widget)
     box.addWidget(caption_label)
@@ -101,21 +104,21 @@ class Chart(FigureCanvas):
         if side_by_side:
             self.axes = list(fig.subplots(1, 2))
         else:
-            self.axes = list(fig.subplots(2, 1, sharex=True, height_ratios=(2.1, 1)))
-        self.figure.get_layout_engine().set(h_pad=.10, w_pad=.10, hspace=.08, wspace=.12)
+            self.axes = list(fig.subplots(2, 1, sharex=True, height_ratios=(2.3, 1)))
+        self.figure.get_layout_engine().set(h_pad=.12, w_pad=.12, hspace=.10, wspace=.14)
 
     @staticmethod
     def style_axis(ax) -> None:
         ax.set_facecolor(PLOT)
-        ax.tick_params(colors=MUTED, labelsize=9, length=0)
+        ax.tick_params(colors=MUTED, labelsize=9, length=3, color=SPINE)
         for side, spine in ax.spines.items():
-            spine.set_color('#475974')
-            spine.set_visible(side in ('left', 'bottom'))
+            spine.set_color(SPINE)
+            spine.set_visible(side == 'bottom')
         ax.xaxis.label.set_color(MUTED)
         ax.yaxis.label.set_color(MUTED)
         ax.title.set_color(INK)
         ax.set_axisbelow(True)
-        ax.grid(color='#303e54', linewidth=.65)
+        ax.grid(color=GRID, linewidth=.9)
 
     def plot_values(self, numbers: tuple[FuzzyNumber, ...], membership: np.ndarray,
                     d1: float, d2: float, alpha: float):
@@ -130,40 +133,55 @@ class Chart(FigureCanvas):
         xs = np.linspace(low - pad, high + pad, 1200)
         xs = np.unique(np.append(xs, 0.))          # точная вершина в моде z = 0
         curve = fisher_z_membership(xs, d1, d2)
-        ax.plot(xs, curve, color=TEAL, lw=2, label=f'd₁ = {d1:g}, d₂ = {d2:g}')
-        ax.axhline(alpha, color=ORANGE, ls='--', lw=1.3, label=f'Порог α = {alpha:.4f}')
-        ax.fill_between(xs, alpha, curve, where=curve >= alpha, color=TEAL, alpha=.12)
+
+        # Линия порога α рисуется последней: на неё опираются тесты.
+        ax.axvline(0, color=SPINE, ls=':', lw=1.1)
+        ax.fill_between(xs, 0, curve, color=CURVE, alpha=.06)
+        ax.fill_between(xs, alpha, curve, where=curve >= alpha, color=ACCENT, alpha=.16, label='α-срез')
+        ax.plot(xs, curve, color=CURVE, lw=2.4, label=f'd₁ = {d1:g}, d₂ = {d2:g}')
+        ax.axhline(alpha, color=ACCENT, ls=(0, (6, 3)), lw=1.5, label=f'Порог α = {alpha:.4f}')
+
         centers = {}
-        for name, number, mu, color in zip('ABC', numbers, membership, CLUSTER_COLORS):
+        for name, number, mu, color in zip('ABC', numbers, membership, SERIES):
             centers.setdefault((number.center, float(mu)), []).append((name, color))
         previous = []
         for (center, mu), labels in sorted(centers.items()):
             color = labels[0][1] if len(labels) == 1 else INK
             nearby = sum(abs(center - x) < .09 * (high - low) and abs(mu - y) < .10
                          for x, y in previous)
-            offset = 8 + 15 * nearby
-            ax.scatter(center, mu, color=color, edgecolor=PLOT, s=54, zorder=3)
+            offset = 10 + 17 * nearby
+            ax.scatter(center, mu, color=color, edgecolor='white', linewidths=1.5,
+                       marker='D', s=58, zorder=4)
             ax.annotate(' / '.join(name for name, _ in labels), (center, mu),
-                        xytext=(6, -offset if mu > .83 else offset), textcoords='offset points',
-                        color=INK, fontsize=9)
+                        xytext=(8, -offset if mu > .83 else offset), textcoords='offset points',
+                        color=INK, fontsize=9, fontweight='bold',
+                        bbox=dict(boxstyle='round,pad=.25', fc=PLOT, ec=color, lw=.9))
             previous.append((center, mu))
-        ax.set_title('Принадлежность центров', color=INK, loc='left', fontsize=12)
+        ax.set_title('Принадлежность центров', loc='left', fontsize=12, fontweight='bold', color=INK)
         ax.set_ylabel('μ(z)')
-        ax.set_ylim(-.04, 1.08)
-        for item in ax.legend(loc='upper right', fontsize=9, frameon=False).get_texts():
+        ax.set_ylim(-.04, 1.1)
+        legend = ax.legend(loc='upper right', fontsize=9, frameon=True, facecolor=PLOT, edgecolor=GRID)
+        for item in legend.get_texts():
             item.set_color(INK)
-        for index, (value, color) in enumerate(zip(numbers, (TEAL, PURPLE, ORANGE))):
-            intervals.plot([value.left, value.right], [index, index], color=color, lw=2, marker='o')
+
+        # Последняя линия на этой оси — интервал результата.
+        intervals.axvline(0, color=SPINE, ls=':', lw=1.1)
+        for index, (value, color) in enumerate(zip(numbers, SERIES)):
+            intervals.plot([value.left, value.right], [index, index], color=color, lw=7,
+                           solid_capstyle='round', alpha=.85)
+            intervals.scatter([value.center], [index], color='white', edgecolor=color,
+                              linewidths=1.6, s=26, zorder=3)
             position = (value.center - low) / (high - low)
             alignment = 'left' if position < .12 else 'right' if position > .88 else 'center'
             bounds = f'[{value.left:g}; {value.right:g}]'.replace('-', '−')
-            intervals.annotate(bounds, (value.center, index), xytext=(0, 6),
+            intervals.annotate(bounds, (value.center, index), xytext=(0, 10),
                                textcoords='offset points', ha=alignment, va='bottom',
-                               color=color, fontsize=9)
+                               color=INK, fontsize=9,
+                               bbox=dict(boxstyle='round,pad=.2', fc=PLOT, ec=color, lw=.8))
         intervals.set_yticks(range(len(numbers)), ('A', 'B', 'C · результат')[:len(numbers)])
-        intervals.set_ylim(len(numbers) - .5, -.65)
+        intervals.set_ylim(len(numbers) - .4, -.8)
         intervals.set_xlim(low - pad, high + pad)
-        intervals.set_title('Границы интервалов', color=INK, loc='left', fontsize=11)
+        intervals.set_title('Границы интервалов', loc='left', fontsize=11, fontweight='bold', color=INK)
         intervals.set_xlabel('Значение z')
         self.draw_idle()
 
@@ -171,13 +189,16 @@ class Chart(FigureCanvas):
         widths = np.array([number.right - number.left for number in samples])
         centers = np.array([number.center for number in samples])
         ylabel = {1: 'Ширина интервала', 2: 'Квадрат ширины'}.get(metric, 'Расстояние до медоида')
+        cmap = ListedColormap(CLUSTER_COLORS)
+        top = len(CLUSTER_COLORS) - 1
         for ax, indices, result, title in (
             (self.axes[0], np.ones(len(samples), dtype=bool), full, 'Весь набор'),
             (self.axes[1], mask, filtered, 'После α'),
         ):
             ax.clear()
             self.style_axis(ax)
-            ax.set_title(f'{title}  ·  {int(indices.sum())}', color=INK, loc='left', fontsize=11)
+            ax.set_title(f'{title}  ·  {int(indices.sum())}', loc='left', fontsize=11,
+                         fontweight='bold', color=INK)
             ax.set_xlabel('Центр интервала z')
             if ax is self.axes[0]:
                 ax.set_ylabel(ylabel if result is not None else 'Ширина интервала')
@@ -190,14 +211,22 @@ class Chart(FigureCanvas):
                         ha='center', color=MUTED, fontsize=9)
                 continue
             if result is None:
-                ax.scatter(centers[indices], widths[indices], color=TEAL, s=23)
+                ax.scatter(centers[indices], widths[indices], color=CURVE, alpha=.75,
+                           edgecolors='white', linewidths=.6, s=30)
                 continue
             labels, distance_to_medoid = result
             ordinates = widths[indices] if metric == 1 else distance_to_medoid
             if metric == 2:
                 ordinates = widths[indices]**2
-            ax.scatter(centers[indices], ordinates, c=labels % len(CLUSTER_COLORS),
-                       cmap=ListedColormap(CLUSTER_COLORS), vmin=0, vmax=len(CLUSTER_COLORS) - 1, s=22)
+            xs = centers[indices]
+            ax.scatter(xs, ordinates, c=labels % len(CLUSTER_COLORS), cmap=cmap, vmin=0, vmax=top,
+                       edgecolors='white', linewidths=.6, alpha=.9, s=34)
+            medoid = np.isclose(distance_to_medoid, 0)
+            if medoid.any():
+                ax.scatter(xs[medoid], np.asarray(ordinates)[medoid],
+                           c=labels[medoid] % len(CLUSTER_COLORS), cmap=cmap, vmin=0, vmax=top,
+                           marker='*', s=190, edgecolors=INK, linewidths=.8, zorder=4, label='медоид')
+                ax.legend(loc='upper right', fontsize=8, frameon=False, labelcolor=INK)
         if samples:
             first, second = self.axes
             second.set_xlim(first.get_xlim())

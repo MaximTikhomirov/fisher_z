@@ -19,6 +19,7 @@ from clustering import METRICS, alpha_mask, generate_samples, k_medoids, pairwis
 from fuzzy_numbers import ALPHA, D1, D2, FuzzyNumber, fisher_z_membership
 from .storage import Journal, write_samples_csv
 from .widgets import CLUSTER_COLORS, Chart, button, card, field_layout, int_box, label, make_scroll, vertical
+from .widgets import float_box
 
 
 CHART_HEIGHT = 330        # начальная высота блока графиков, пикселей
@@ -51,7 +52,12 @@ class ClusteringWorker(QObject):
         try:
             distances = pairwise_distances(self.numbers, self.metric)
             full = self._cluster(distances)
-            filtered = self._cluster(distances[np.ix_(self.mask, self.mask)]) if self.mask.any() else None
+            labels, distances_to_medoids = full
+
+            filtered = None
+            if self.mask.any():
+                filtered = labels[self.mask], distances_to_medoids[self.mask]
+
             self.result.emit((full, filtered))
         except Exception as exc:
             self.error.emit(str(exc))
@@ -67,6 +73,7 @@ class ClustersPage(QWidget):
         self.alpha = ALPHA
         self.d1, self.d2 = D1, D2
         self.samples: list[FuzzyNumber] = []
+        self.all_samples: list[FuzzyNumber] = []
         self.full = self.filtered = None
         self.worker: ClusteringWorker | None = None
         self.thread: QThread | None = None
@@ -107,6 +114,11 @@ class ClustersPage(QWidget):
         settings = card(vertical(7, (14, 11, 14, 11)))
         s = settings.layout()
         s.addWidget(label('Настройки k-medoids', 'section'))
+        self.alpha2 = float_box(ALPHA, 0, 1, decimals=4)
+        self.alpha2.setSingleStep(0.01)
+        self.alpha2.setKeyboardTracking(False)
+        s.addLayout(field_layout('Второй порог α₂', self.alpha2))
+        self.alpha2.valueChanged.connect(self._refresh_results)
         self.k_count = int_box(3, 1, 300)
         self.iterations = int_box(100, 1, 1000)
         self.metric = QComboBox()
@@ -177,7 +189,7 @@ class ClustersPage(QWidget):
 
     # ---------------------------------------------------------------- логика
     def _mask(self):
-        return alpha_mask(self.samples, self.d1, self.d2, self.alpha)
+        return alpha_mask(self.samples, self.d1, self.d2, self.alpha2.value())
 
     def _metric_changed(self):
         self.full = self.filtered = None
@@ -185,16 +197,26 @@ class ClustersPage(QWidget):
 
     def set_filter(self, alpha: float, d1: float, d2: float):
         self.alpha, self.d1, self.d2 = alpha, d1, d2
-        self.filtered = None
+        passed = alpha_mask(self.all_samples, d1, d2, alpha)
+        self.samples = [
+            sample for sample, keep in zip(self.all_samples, passed) if keep
+        ]
+        self.full = self.filtered = None
         self._refresh_results()
 
     def _refresh_results(self):
         mask = self._mask()
+        if self.full is not None:
+            labels, distances = self.full
+            self.filtered = labels[mask], distances[mask]
         self.cluster_chart.plot_clusters(self.samples, mask, self.metric.currentIndex(),
                                          self.full, self.filtered)
         self._refresh_table(mask)
         if self.samples:
-            message = f'Прошли фильтр: {mask.sum()} из {len(self.samples)}'
+            message = (
+                f'После α₁: {len(self.samples)} из {len(self.all_samples)}. '
+                f'После α₂: {mask.sum()} из {len(self.samples)}.'
+            )
             if mask.any() and self.filtered is None:
                 message += '\nЗапустите кластеризацию для этого отбора.'
             self.cluster_status.setText(message)
@@ -203,9 +225,8 @@ class ClustersPage(QWidget):
         try:
             n = self.n_samples.value()
             seed = self.seed.value()
-            self.samples = generate_samples(n, self.d1, self.d2, seed=seed)
-            self.full = self.filtered = None
-            self._refresh_results()
+            self.all_samples = generate_samples(n, self.d1, self.d2, seed=seed)
+            self.set_filter(self.alpha, self.d1, self.d2)
             self._write_log(f'Сгенерировано {n} интервалов при d₁={self.d1:g}, d₂={self.d2:g}, seed={seed}.')
             for index, number in enumerate(self.samples, 1):
                 self.journal.info('X%d: [%.8g; %.8g].', index, number.left, number.right)

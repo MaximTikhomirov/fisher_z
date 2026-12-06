@@ -4,18 +4,18 @@ from datetime import datetime
 from pathlib import Path
 import sys
 
-from PyQt6.QtCore import QSignalBlocker, Qt
+from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor, QFont, QKeySequence, QPalette, QShortcut
 from PyQt6.QtWidgets import (
     QApplication, QButtonGroup, QFileDialog, QFrame, QHBoxLayout, QMainWindow,
-    QMessageBox, QPlainTextEdit, QSlider, QStackedWidget, QVBoxLayout, QWidget,
+    QMessageBox, QPlainTextEdit, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from fuzzy_numbers import ALPHA, D1, D2
 from ui.clusters import ClustersPage
 from ui.storage import Journal
 from ui.values import ValuesPage
-from ui.widgets import button, card, field_layout, float_box, label, make_scroll, vertical
+from ui.widgets import alpha_control, button, card, field_layout, float_box, label, make_scroll, vertical
 
 
 ROOT = Path(__file__).resolve().parent
@@ -72,10 +72,7 @@ class FuzzyWindow(QMainWindow):
         self.pages = QStackedWidget()
         self.values_page = ValuesPage(self._write_log)
         self.clusters_page = ClustersPage(self._write_log, self.journal)
-        self.alpha_slider.valueChanged.connect(self._set_filter)
-        self.alpha_input.valueChanged.connect(
-            lambda alpha: self.alpha_slider.setValue(round(alpha * 10000))
-        )
+        self.alpha_input.valueChanged.connect(self._set_filter)
         self.d1_box.valueChanged.connect(self._set_filter)
         self.d2_box.valueChanged.connect(self._set_filter)
         for widget in (self.alpha_slider, self.alpha_input, self.d1_box, self.d2_box):
@@ -143,31 +140,18 @@ class FuzzyWindow(QMainWindow):
         controls.addLayout(field_layout('d₁ · числитель', self.d1_box))
         self.d2_box = self._dof_box(D2, 'Степени свободы знаменателя исходного F-распределения')
         controls.addLayout(field_layout('d₂ · знаменатель', self.d2_box))
-        self.alpha_input = float_box(ALPHA, 0, 1, decimals=4)
-        self.alpha_input.setFixedWidth(100)
-        self.alpha_input.setSingleStep(.01)
-        self.alpha_input.setKeyboardTracking(False)
-        controls.addLayout(field_layout('Порог отбора α', self.alpha_input))
-        self.alpha_slider = QSlider(Qt.Orientation.Horizontal)
-        self.alpha_slider.setAccessibleName('Порог отбора α')
-        self.alpha_slider.setFixedHeight(30)
-        self.alpha_slider.setToolTip('Сравнивается с принадлежностью центра интервала')
-        self.alpha_slider.setRange(0, 10000)
-        self.alpha_slider.setValue(round(ALPHA * 10000))
-        self.alpha_slider.setSingleStep(100)
-        self.alpha_slider.setPageStep(1000)
-        self.alpha_slider.setTracking(False)
-        controls.addWidget(self.alpha_slider, 1, Qt.AlignmentFlag.AlignBottom)
+        filter_controls, self.alpha_input, self.alpha_slider = alpha_control(
+            'Порог отбора α₁', ALPHA, 'Определяет α-срез и отбирает интервалы для кластеризации',
+        )
+        controls.addLayout(filter_controls, 1)
         return self.model
 
     # ---------------------------------------------------------------- логика
     def _set_filter(self):
-        alpha = self.alpha_slider.value() / 10000
+        alpha1 = self.alpha_input.value()
         d1, d2 = self.d1_box.value(), self.d2_box.value()
-        with QSignalBlocker(self.alpha_input):
-            self.alpha_input.setValue(alpha)
-        self.values_page.set_filter(alpha, d1, d2)
-        self.clusters_page.set_filter(alpha, d1, d2)
+        self.values_page.set_filter(alpha1, d1, d2)
+        self.clusters_page.set_filter(alpha1, d1, d2)
 
     def open_page(self, index: int):
         self.pages.setCurrentIndex(index)
@@ -244,7 +228,9 @@ class FuzzyWindow(QMainWindow):
              'содержит ноль. Если интервалы пересекаются или касаются границами, выводится знак ≈. '
              'Для раздельных интервалов определяется, какой из них расположен левее.'),
             ('Кластерный анализ',
-             'k-medoids группирует все интервалы и отдельно повторяет расчёт для тех, которые прошли фильтр. '
+             'Порог α₁ в верхней панели определяет входной набор для k-medoids. '
+             'Порог α₂ на вкладке «Кластеризация» отбирает интервалы из этого набора для правого графика. '
+             'На обоих графиках один и тот же интервал имеет один номер кластера. '
              'Медоидом становится элемент с минимальной суммой расстояний до остальных в группе. '
              'На графиках медоиды отмечены звёздочками.'),
             ('Структура и использование',

@@ -18,24 +18,25 @@ from PyQt6.QtWidgets import (
 from clustering import METRICS, alpha_mask, generate_samples, k_medoids, pairwise_distances
 from fuzzy_numbers import ALPHA, D1, D2, FuzzyNumber, fisher_z_membership
 from .storage import Journal, write_samples_csv
-from .widgets import CLUSTER_COLORS, Chart, button, card, field_layout, int_box, label, make_scroll, vertical
-from .widgets import float_box
+from .widgets import (
+    CLUSTER_COLORS, Chart, alpha_control, button, card, field_layout, int_box, label, make_scroll, vertical,
+)
 
 
 CHART_HEIGHT = 330        # начальная высота блока графиков, пикселей
 CHART_MIN_HEIGHT = 220    # меньше графики не сжимаются
 TABLE_MIN_HEIGHT = 150    # таблица всегда показывает хотя бы несколько строк
 ROW_HEIGHT = 26
+DEFAULT_CLUSTER_ALPHA = 0.9
 
 
 class ClusteringWorker(QObject):
     result = pyqtSignal(object)
     error = pyqtSignal(str)
 
-    def __init__(self, numbers, mask, k, metric, max_iter, seed):
+    def __init__(self, numbers, k, metric, max_iter, seed):
         super().__init__()
         self.numbers = numbers
-        self.mask = mask
         self.k = k
         self.metric = metric
         self.max_iter = max_iter
@@ -51,14 +52,7 @@ class ClusteringWorker(QObject):
     def run(self):
         try:
             distances = pairwise_distances(self.numbers, self.metric)
-            full = self._cluster(distances)
-            labels, distances_to_medoids = full
-
-            filtered = None
-            if self.mask.any():
-                filtered = labels[self.mask], distances_to_medoids[self.mask]
-
-            self.result.emit((full, filtered))
+            self.result.emit(self._cluster(distances))
         except Exception as exc:
             self.error.emit(str(exc))
 
@@ -70,7 +64,7 @@ class ClustersPage(QWidget):
         super().__init__()
         self._write_log = write_log
         self.journal = journal
-        self.alpha = ALPHA
+        self.alpha1 = ALPHA
         self.d1, self.d2 = D1, D2
         self.samples: list[FuzzyNumber] = []
         self.all_samples: list[FuzzyNumber] = []
@@ -95,6 +89,15 @@ class ClustersPage(QWidget):
         panel.setObjectName('page')
         stack = vertical(8, (0, 0, 4, 0))
         panel.setLayout(stack)
+        filter_controls, self.alpha2, self.alpha2_slider = alpha_control(
+            'Порог кластеров α₂', DEFAULT_CLUSTER_ALPHA,
+            'Отбирает интервалы для правого графика из набора после α₁',
+        )
+        self.alpha2.valueChanged.connect(self._refresh_results)
+        filter_card = card(vertical(7, (14, 11, 14, 11)))
+        filter_card.layout().addLayout(filter_controls)
+        stack.addWidget(filter_card)
+
         generator = card(vertical(7, (14, 11, 14, 11)))
         g = generator.layout()
         g.addWidget(label('Генерация выборки', 'section'))
@@ -114,11 +117,6 @@ class ClustersPage(QWidget):
         settings = card(vertical(7, (14, 11, 14, 11)))
         s = settings.layout()
         s.addWidget(label('Настройки k-medoids', 'section'))
-        self.alpha2 = float_box(ALPHA, 0, 1, decimals=4)
-        self.alpha2.setSingleStep(0.01)
-        self.alpha2.setKeyboardTracking(False)
-        s.addLayout(field_layout('Второй порог α₂', self.alpha2))
-        self.alpha2.valueChanged.connect(self._refresh_results)
         self.k_count = int_box(3, 1, 300)
         self.iterations = int_box(100, 1, 1000)
         self.metric = QComboBox()
@@ -168,9 +166,9 @@ class ClustersPage(QWidget):
         table_header.addWidget(self.export_btn)
         table_frame.layout().addLayout(table_header)
         self.table = QTableWidget(0, 6)
-        self.table.setHorizontalHeaderLabels(['№', 'Левая', 'Правая', 'μ центра', 'Кластер', 'После α'])
-        self.table.horizontalHeaderItem(4).setToolTip('Кластер в полном наборе')
-        self.table.horizontalHeaderItem(5).setToolTip('Кластер после фильтрации по α')
+        self.table.setHorizontalHeaderLabels(['№', 'Левая', 'Правая', 'μ центра', 'Кластер', 'После α₂'])
+        self.table.horizontalHeaderItem(4).setToolTip('Кластер в наборе после отбора по α₁')
+        self.table.horizontalHeaderItem(5).setToolTip('Кластер для интервала, прошедшего отбор по α₂')
         self.table.setAlternatingRowColors(True)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
@@ -195,9 +193,9 @@ class ClustersPage(QWidget):
         self.full = self.filtered = None
         self._refresh_results()
 
-    def set_filter(self, alpha: float, d1: float, d2: float):
-        self.alpha, self.d1, self.d2 = alpha, d1, d2
-        passed = alpha_mask(self.all_samples, d1, d2, alpha)
+    def set_filter(self, alpha1: float, d1: float, d2: float):
+        self.alpha1, self.d1, self.d2 = alpha1, d1, d2
+        passed = alpha_mask(self.all_samples, d1, d2, alpha1)
         self.samples = [
             sample for sample, keep in zip(self.all_samples, passed) if keep
         ]
@@ -206,19 +204,22 @@ class ClustersPage(QWidget):
 
     def _refresh_results(self):
         mask = self._mask()
-        if self.full is not None:
+        self.filtered = None
+        if self.full is not None and mask.any():
             labels, distances = self.full
             self.filtered = labels[mask], distances[mask]
         self.cluster_chart.plot_clusters(self.samples, mask, self.metric.currentIndex(),
                                          self.full, self.filtered)
         self._refresh_table(mask)
-        if self.samples:
+        if self.all_samples:
             message = (
-                f'После α₁: {len(self.samples)} из {len(self.all_samples)}. '
-                f'После α₂: {mask.sum()} из {len(self.samples)}.'
+                f'После α₁ = {self.alpha1:g}: {len(self.samples)} из {len(self.all_samples)}. '
+                f'После α₂ = {self.alpha2.value():g}: {mask.sum()} из {len(self.samples)}.'
             )
-            if mask.any() and self.filtered is None:
-                message += '\nЗапустите кластеризацию для этого отбора.'
+            if not self.samples:
+                message += '\nИзмените α₁ в верхней панели.'
+            elif self.full is None:
+                message += '\nЗапустите кластеризацию.'
             self.cluster_status.setText(message)
 
     def generate_data(self):
@@ -226,7 +227,7 @@ class ClustersPage(QWidget):
             n = self.n_samples.value()
             seed = self.seed.value()
             self.all_samples = generate_samples(n, self.d1, self.d2, seed=seed)
-            self.set_filter(self.alpha, self.d1, self.d2)
+            self.set_filter(self.alpha1, self.d1, self.d2)
             self._write_log(f'Сгенерировано {n} интервалов при d₁={self.d1:g}, d₂={self.d2:g}, seed={seed}.')
             for index, number in enumerate(self.samples, 1):
                 self.journal.info('X%d: [%.8g; %.8g].', index, number.left, number.right)
@@ -234,8 +235,8 @@ class ClustersPage(QWidget):
             QMessageBox.warning(self, 'Ошибка генерации', str(exc))
 
     def _set_busy(self, busy: bool):
-        for widget in (self.cluster_btn, self.generate_btn, self.metric,
-                       self.k_count, self.iterations, self.seed):
+        for widget in (self.cluster_btn, self.generate_btn, self.metric, self.alpha2, self.alpha2_slider,
+                       self.k_count, self.iterations, self.seed, self.n_samples):
             widget.setDisabled(busy)
         self.busy_changed.emit(busy)
 
@@ -243,13 +244,13 @@ class ClustersPage(QWidget):
         if self.thread is not None:
             return
         if not self.samples:
-            QMessageBox.information(self, 'Нет данных', 'Сначала сгенерируйте интервалы.')
+            QMessageBox.information(self, 'Нет данных', self.cluster_status.text())
             return
         self.cluster_status.setText('Вычисление кластеров…')
         self._set_busy(True)
         self.thread = QThread(self)
         self.worker = ClusteringWorker(
-            self.samples, self._mask(), self.k_count.value(),
+            self.samples, self.k_count.value(),
             self.metric.currentIndex(), self.iterations.value(), self.seed.value(),
         )
         self.worker.moveToThread(self.thread)
@@ -265,16 +266,16 @@ class ClustersPage(QWidget):
 
     @pyqtSlot(object)
     def _cluster_success(self, results):
-        self.full, self.filtered = results
+        self.full = results
         self._refresh_results()
         self._write_log(f'k-medoids: k={self.k_count.value()}, метрика «{METRICS[self.metric.currentIndex()]}», '
-                        f'd₁={self.d1:g}, d₂={self.d2:g}, α={self.alpha:g}. {self.cluster_status.text()}')
+                        f'd₁={self.d1:g}, d₂={self.d2:g}. {self.cluster_status.text()}')
         for idx, label_id in enumerate(self.full[0], 1):
             self.journal.info('X%d: кластер %d.', idx, label_id + 1)
         if self.filtered is not None:
             indices = np.flatnonzero(self._mask())
             for idx, label_id in zip(indices, self.filtered[0]):
-                self.journal.info('X%d: кластер после α %d.', idx + 1, label_id + 1)
+                self.journal.info('X%d: кластер после α₂ %d.', idx + 1, label_id + 1)
 
     @pyqtSlot(str)
     def _cluster_error(self, message: str):
@@ -317,7 +318,7 @@ class ClustersPage(QWidget):
 
     def export_csv(self):
         if not self.samples:
-            QMessageBox.information(self, 'Нет данных', 'Сначала сгенерируйте набор величин.')
+            QMessageBox.information(self, 'Нет данных', self.cluster_status.text())
             return
         path, _ = QFileDialog.getSaveFileName(self, 'Сохранить набор', 'fuzzy_samples.csv',
                                               'CSV-файлы (*.csv)')
@@ -326,8 +327,8 @@ class ClustersPage(QWidget):
         try:
             mask = self._mask()
             labels = None if self.full is None else self.full[0] + 1
-            write_samples_csv(path, self.samples, self.d1, self.d2, self.alpha, mask,
-                              labels, self._filtered_labels(mask))
+            write_samples_csv(path, self.samples, self.d1, self.d2, self.alpha1, mask,
+                              labels, self._filtered_labels(mask), alpha2=self.alpha2.value())
             self._write_log(f'Экспортировано {len(self.samples)} величин: {path}')
             QMessageBox.information(self, 'Готово', 'CSV-файл успешно сохранён.')
         except OSError as exc:

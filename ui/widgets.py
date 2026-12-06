@@ -7,7 +7,7 @@ from matplotlib.figure import Figure
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea,
-    QSizePolicy, QSpinBox, QVBoxLayout, QWidget,
+    QSizePolicy, QSlider, QSpinBox, QVBoxLayout, QWidget,
 )
 
 from fuzzy_numbers import FuzzyNumber, fisher_z_membership, fisher_z_std
@@ -87,6 +87,32 @@ def float_box(value: float, minimum: float, maximum: float, decimals: int = 3) -
     return widget
 
 
+def alpha_control(caption: str, value: float, tooltip: str):
+    spin = float_box(value, 0, 1, decimals=4)
+    spin.setFixedWidth(100)
+    spin.setSingleStep(.01)
+    spin.setKeyboardTracking(False)
+    spin.setToolTip(tooltip)
+
+    slider = QSlider(Qt.Orientation.Horizontal)
+    slider.setAccessibleName(caption)
+    slider.setToolTip(tooltip)
+    slider.setFixedHeight(30)
+    slider.setRange(0, 10000)
+    slider.setValue(round(value * 10000))
+    slider.setSingleStep(100)
+    slider.setPageStep(1000)
+    slider.setTracking(False)
+    spin.valueChanged.connect(lambda alpha: slider.setValue(round(alpha * 10000)))
+    slider.valueChanged.connect(lambda position: spin.setValue(position / 10000))
+
+    layout = QHBoxLayout()
+    layout.setSpacing(12)
+    layout.addLayout(field_layout(caption, spin))
+    layout.addWidget(slider, 1, Qt.AlignmentFlag.AlignBottom)
+    return layout, spin, slider
+
+
 def int_box(value: int, minimum: int, maximum: int) -> QSpinBox:
     widget = QSpinBox()
     widget.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
@@ -137,9 +163,9 @@ class Chart(FigureCanvas):
         # Линия порога α рисуется последней: на неё опираются тесты.
         ax.axvline(0, color=SPINE, ls=':', lw=1.1)
         ax.fill_between(xs, 0, curve, color=CURVE, alpha=.06)
-        ax.fill_between(xs, alpha, curve, where=curve >= alpha, color=ACCENT, alpha=.16, label='α-срез')
+        ax.fill_between(xs, alpha, curve, where=curve >= alpha, color=ACCENT, alpha=.16, label='α₁-срез')
         ax.plot(xs, curve, color=CURVE, lw=2.4, label=f'd₁ = {d1:g}, d₂ = {d2:g}')
-        ax.axhline(alpha, color=ACCENT, ls=(0, (6, 3)), lw=1.5, label=f'Порог α = {alpha:.4f}')
+        ax.axhline(alpha, color=ACCENT, ls=(0, (6, 3)), lw=1.5, label=f'Порог α₁ = {alpha:.4f}')
 
         centers = {}
         for name, number, mu, color in zip('ABC', numbers, membership, SERIES):
@@ -192,8 +218,8 @@ class Chart(FigureCanvas):
         cmap = ListedColormap(CLUSTER_COLORS)
         top = len(CLUSTER_COLORS) - 1
         for ax, indices, result, title in (
-            (self.axes[0], np.ones(len(samples), dtype=bool), full, 'Весь набор'),
-            (self.axes[1], mask, filtered, 'После α'),
+            (self.axes[0], np.ones(len(samples), dtype=bool), full, 'После α₁'),
+            (self.axes[1], mask, filtered, 'После α₂'),
         ):
             ax.clear()
             self.style_axis(ax)
@@ -203,8 +229,7 @@ class Chart(FigureCanvas):
             if ax is self.axes[0]:
                 ax.set_ylabel(ylabel if result is not None else 'Ширина интервала')
             if not np.any(indices):
-                message = 'Нет интервалов после фильтрации' if samples else 'Сгенерируйте интервалы'
-                ax.text(.5, .5, message, transform=ax.transAxes, ha='center', color=MUTED)
+                ax.text(.5, .5, 'Нет интервалов', transform=ax.transAxes, ha='center', color=MUTED)
                 continue
             if result is None and full is not None:
                 ax.text(.5, .5, 'Запустите кластеризацию', transform=ax.transAxes,

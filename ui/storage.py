@@ -45,13 +45,15 @@ class Journal:
 
 
 def write_samples_csv(path: str, samples: list[FuzzyNumber], d1: float, d2: float, alpha: float,
-                      mask: np.ndarray, labels: np.ndarray | None, filtered_labels: dict):
+                      mask: np.ndarray, labels: np.ndarray | None, filtered_labels: dict, *,
+                      alpha2: float):
     membership = fisher_z_membership([number.center for number in samples], d1, d2)
     with open(path, 'w', newline='', encoding='utf-8-sig') as fh:
         writer = csv.writer(fh, delimiter=';')
         writer.writerow(['id', 'left', 'right', 'd1', 'd2', 'alpha', 'membership',
-                         'selected', 'cluster', 'filtered_cluster'])
+                         'selected', 'cluster', 'filtered_cluster', 'alpha2'])
         for idx, number in enumerate(samples):
             writer.writerow([idx + 1, f'{number.left:.8g}', f'{number.right:.8g}', d1, d2, alpha,
                              f'{membership[idx]:.8g}', int(mask[idx]),
-                             '' if labels is None else int(labels[idx]), filtered_labels.get(idx, '')])
+                             '' if labels is None else int(labels[idx]),
+                             filtered_labels.get(idx, ''), alpha2])
